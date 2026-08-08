@@ -1,0 +1,38 @@
+function pollESP32Hardware()
+if isHwConnected && isvalid(espDevice) && espDevice.NumBytesAvailable > 0
+    try
+        rawStr = readline(espDevice);
+        tokens = str2double(split(rawStr, ','));
+
+        if numel(tokens) == 2 && ~any(isnan(tokens))
+            hwData.V = tokens(1); % Live Measured Voltage (V)
+            hwData.I = tokens(2); % Live Measured Current (A)
+
+            % Delta time for continuous real-time integration
+            dt_sec = 0.10; % 10 Hz sampling period
+
+            % Live Coulomb Counting (Real-Time SoC tracking)
+            packCapacity_Ah = max(1, simData.BMS.Ah_pack);
+            dSoC = (hwData.I * dt_sec / 3600) / packCapacity_Ah;
+            simData.SoC(frameIdx) = max(0.20, min(1.0, simData.SoC(frameIdx) - dSoC));
+
+            % Real-Time Fuzzy Logic EMS Evaluation
+            % Evaluates live hardware SoC to determine optimal motor/engine assist split
+            live_SoC_pct = simData.SoC(frameIdx) * 100;
+            fuzzy_action = fuzzy_ems(live_SoC_pct, psoParams);
+
+            % Update Power Distribution dynamically based on Live Fuzzy Output
+            if fuzzy_action >= 0
+                % Recharging / Thermal Dominant Mode
+                simData.P_th_chg(frameIdx) = (fuzzy_action / 100) * 10; % 10 kW generator charging
+                simData.P_b_prop(frameIdx) = 0;
+            else
+                % Electric Assist Mode (Battery discharge)
+                simData.P_b_prop(frameIdx) = (-fuzzy_action / 100) * simData.Pdem(frameIdx);
+            end
+        end
+    catch
+        % Suppress serial frame dropping errors
+    end
+end
+end
